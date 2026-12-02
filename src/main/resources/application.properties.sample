@@ -33,8 +33,6 @@ keycloak.realm=rovema
 keycloak.client-id=front-sap
 # Claim opcional que carrega o codigo SAP do usuario (default: sap_code)
 keycloak.sap-id-claim=sap_code
-# Perfil integracao_contas_pagar (Nota Agil) so vale no token da service account destes clients (azp).
-keycloak.integracao-contas-pagar.client-ids=nota-agil-integracao
 
 # ----- Frete -----
 # true = vendedor digita o valor do frete na venda (sem exigir localidade/regiao);

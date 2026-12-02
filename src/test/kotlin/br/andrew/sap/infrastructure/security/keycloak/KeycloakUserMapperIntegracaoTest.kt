@@ -6,6 +6,7 @@ import br.andrew.sap.services.security.Rule
 import br.andrew.sap.services.security.interfaces.RuleService
 import io.jsonwebtoken.Jwts
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.mockito.kotlin.any
@@ -17,14 +18,14 @@ import org.mockito.kotlin.verifyNoInteractions
 import br.andrew.sap.model.authentication.UserOriginEnum
 
 /**
- * Perfil integracao_contas_pagar so vale no token da service account do client permitido
- * (keycloak.integracao-contas-pagar.client-ids); os demais perfis nao mudam.
+ * Perfis integracao_* (que existam na fonte de regras) so valem no token de service account de qualquer client;
+ * usuario humano os perde; os demais perfis nao mudam.
  */
 class KeycloakUserMapperIntegracaoTest {
 
     private val rules = object : RuleService {
         override fun get(role: String) =
-            if (role == "producao" || role == "integracao_contas_pagar") listOf(Rule("/**", "*")) else listOf()
+            if (role in setOf("producao", "vendedor", "integracao_contas_pagar", "integracao_mutuo")) listOf(Rule("/**", "*")) else listOf()
     }
     private val properties = KeycloakProperties().apply { clientId = "sapvema" }
     private val employees = mock<EmployeesInfoService> { on { getSalesPersonCodeByEmployeeId(any()) } doReturn null }
@@ -42,7 +43,17 @@ class KeycloakUserMapperIntegracaoTest {
     private fun sa(client: String) = mapOf("azp" to client, "preferred_username" to "service-account-$client", "client_id" to client)
 
     @Test
-    fun `service account do client permitido recebe o perfil de integracao`() {
+    fun `service account de qualquer client recebe seus perfis de integracao`() {
+        val u = mapper.toUser(claims(sa("intercompany-integracao"), "integracao_mutuo", "vendedor", "default-roles-rovema"))
+        assertEquals(listOf("integracao_mutuo"), u.roles)
+        assertEquals("intercompany-integracao", u.id)
+        assertEquals(UserOriginEnum.Integracao, u.origin)
+        assertTrue(u.bussinesPlace.isEmpty())
+        verifyNoInteractions(employees, places)
+    }
+
+    @Test
+    fun `nota agil continua com integracao_contas_pagar`() {
         assertEquals(listOf("integracao_contas_pagar"),
             mapper.toUser(claims(sa("nota-agil-integracao"), "integracao_contas_pagar")).roles)
         assertEquals(listOf("integracao_contas_pagar"),
@@ -54,28 +65,38 @@ class KeycloakUserMapperIntegracaoTest {
     }
 
     @Test
-    fun `token de outro client com a role nao recebe o perfil`() {
+    fun `service account sem perfil de integracao e recusada`() {
+        assertThrows<KeycloakUserProvisioningException> { mapper.toUser(claims(sa("intercompany-integracao"), "vendedor")) }
+    }
+
+    @Test
+    fun `perfil de integracao fora da fonte de regras nao conta`() {
         assertThrows<KeycloakUserProvisioningException> {
-            mapper.toUser(claims(sa("outro-client"), "integracao_contas_pagar"))
-        }
-        // azp forjado sem ser a service account dele.
-        assertThrows<KeycloakUserProvisioningException> {
-            mapper.toUser(claims(mapOf("azp" to "nota-agil-integracao", "preferred_username" to "service-account-outro-client"),
-                "integracao_contas_pagar"))
-        }
-        assertThrows<KeycloakUserProvisioningException> {
-            mapper.toUser(claims(sa("nota-agil-integracao") + ("client_id" to "outro-client"), "integracao_contas_pagar"))
+            mapper.toUser(claims(sa("intercompany-integracao"), "integracao_inexistente"))
         }
     }
 
     @Test
-    fun `usuario comum com a role perde so o perfil de integracao`() {
-        // Pelo front ou logado pelo proprio client permitido: nao e service account.
-        for (azp in listOf("sapvema", "nota-agil-integracao")) {
+    fun `client_id diferente do azp nao e service account`() {
+        // Cai no fluxo humano: sem sap_code, exige provisionamento e e recusado.
+        assertThrows<KeycloakUserProvisioningException> {
+            mapper.toUser(claims(sa("intercompany-integracao") + ("client_id" to "outro-client"), "integracao_mutuo", sapCode = false))
+        }
+        // azp forjado sem ser a service account dele.
+        assertThrows<KeycloakUserProvisioningException> {
+            mapper.toUser(claims(mapOf("azp" to "intercompany-integracao", "preferred_username" to "service-account-outro-client"),
+                "integracao_mutuo", sapCode = false))
+        }
+    }
+
+    @Test
+    fun `usuario humano perde perfis de integracao`() {
+        for (azp in listOf("sapvema", "nota-agil-integracao", "intercompany-integracao")) {
             val usuario = mapOf("azp" to azp, "preferred_username" to "fulano")
             assertThrows<KeycloakUserProvisioningException> {
-                mapper.toUser(claims(usuario, "integracao_contas_pagar", realm = listOf("integracao_contas_pagar")))
+                mapper.toUser(claims(usuario, "integracao_contas_pagar", realm = listOf("integracao_mutuo")))
             }
+            assertEquals(listOf("vendedor"), mapper.toUser(claims(usuario, "vendedor", "integracao_mutuo")).roles)
             assertEquals(listOf("producao"), mapper.toUser(claims(usuario, "producao", "integracao_contas_pagar")).roles)
         }
     }
@@ -115,9 +136,6 @@ class KeycloakUserMapperIntegracaoTest {
         }
         assertThrows<KeycloakUserProvisioningException> {
             mapper.toUser(claims(sa("nota-agil-integracao"), "producao", sapCode = false))
-        }
-        assertThrows<KeycloakUserProvisioningException> {
-            mapper.toUser(claims(sa("outro-client"), "integracao_contas_pagar", sapCode = false))
         }
         verify(employees, never()).getSalesPersonCodeByEmployeeId(any())
     }

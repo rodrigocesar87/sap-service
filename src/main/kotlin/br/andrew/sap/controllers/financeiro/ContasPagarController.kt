@@ -30,7 +30,7 @@ import org.springframework.web.bind.annotation.RestController
  * parcelas e pagamentos).
  *
  * POST so para levar CNPJ/numero no corpo em vez da URL (fora dos logs de acesso); nao altera nada.
- * Autorizacao pelo rules.yml: perfil `integracao_contas_pagar`.
+ * Autorizacao pelo rules.yml: perfil `integracao_contas_pagar` na fonte de regras, so para service account.
  */
 @RestController
 @RequestMapping("contas-pagar")

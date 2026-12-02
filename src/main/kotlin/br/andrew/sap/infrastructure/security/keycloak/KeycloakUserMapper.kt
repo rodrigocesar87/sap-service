@@ -39,17 +39,18 @@ class KeycloakUserMapper(
 
     fun toUser(claims: Claims): User {
         val todas = extractRoles(claims)
-        // Service account de client de integracao: sempre caminho proprio, sem colaborador/vendedor/filial
-        // do SAP. So o perfil de integracao, se tiver; sem ele, nenhum perfil (recusada).
-        if (serviceAccountIntegracao(claims)) {
-            if (todas.any { it.equals(ROLE_INTEGRACAO_CONTAS_PAGAR, ignoreCase = true) }) return usuarioIntegracao(claims)
+        // Service account (qualquer client): sempre caminho proprio, sem colaborador/vendedor/filial do SAP.
+        // So os perfis integracao_* que existem na fonte de regras; sem nenhum, recusada.
+        if (serviceAccount(claims)) {
+            val perfis = todas.filter { it.startsWith(PREFIXO_INTEGRACAO, ignoreCase = true) && ruleService.get(it).isNotEmpty() }
+            if (perfis.isNotEmpty()) return usuarioIntegracao(claims, perfis)
             throw KeycloakUserProvisioningException(
-                "Acesso via SSO incompleto para '${claims["preferred_username"]}': service account de integracao " +
-                "sem o perfil $ROLE_INTEGRACAO_CONTAS_PAGAR. Procure o administrador do sistema."
+                "Acesso via SSO incompleto para '${claims["preferred_username"]}': service account sem perfil " +
+                "de integracao (${PREFIXO_INTEGRACAO}*). Procure o administrador do sistema."
             )
         }
-        // Fora disso o perfil de integracao nunca vale; demais perfis inalterados.
-        val roles = todas.filterNot { it.equals(ROLE_INTEGRACAO_CONTAS_PAGAR, ignoreCase = true) }
+        // Fora disso os perfis de integracao nunca valem; demais perfis inalterados.
+        val roles = todas.filterNot { it.startsWith(PREFIXO_INTEGRACAO, ignoreCase = true) }
         val businessPlaces = roles
             .filter { it.startsWith(filialPrefix, ignoreCase = true) }
             .mapNotNull { parseFilialId(it) }
@@ -123,20 +124,20 @@ class KeycloakUserMapper(
     }
 
     /**
-     * Token de service account (client_credentials) de um client em `keycloak.integracao-contas-pagar.client-ids`:
-     * `azp` permitido, `preferred_username = service-account-<azp>` (username reservado pelo Keycloak ao usuario
-     * da service account) e `client_id`/`clientId`, quando vier, igual ao azp.
+     * Token de service account (client_credentials) de qualquer client: `preferred_username =
+     * service-account-<azp>` (username reservado pelo Keycloak ao usuario da service account) e
+     * `client_id`/`clientId`, quando vier, igual ao azp.
      */
-    private fun serviceAccountIntegracao(claims: Claims): Boolean {
+    private fun serviceAccount(claims: Claims): Boolean {
         val azp = claims["azp"]?.toString()?.trim()
-        if (azp.isNullOrEmpty() || azp !in properties.integracaoContasPagar.clientIds) return false
+        if (azp.isNullOrEmpty()) return false
         val username = claims["preferred_username"]?.toString()?.trim() ?: return false
         if (!username.equals(SERVICE_ACCOUNT_PREFIXO + azp, ignoreCase = true)) return false
         return listOf("client_id", "clientId").all { claim -> claims[claim]?.let { it.toString().trim() == azp } ?: true }
     }
 
-    /** Principal da service account de integracao: so o perfil de integracao, sem filial nem colaborador. */
-    private fun usuarioIntegracao(claims: Claims): User {
+    /** Principal da service account: so os perfis de integracao, sem filial nem colaborador. */
+    private fun usuarioIntegracao(claims: Claims, perfis: List<String>): User {
         val azp = claims["azp"].toString().trim()
         val username = claims["preferred_username"].toString().trim()
         return User(
@@ -147,7 +148,7 @@ class KeycloakUserMapper(
             emailAddress = null,
             _password = null,
             bussinesPlace = listOf(),
-            roles = listOf(ROLE_INTEGRACAO_CONTAS_PAGAR),
+            roles = perfis,
         )
     }
 
@@ -178,6 +179,8 @@ class KeycloakUserMapper(
 
     companion object {
         const val SERVICE_ACCOUNT_PREFIXO = "service-account-"
+        /** Prefixo dos perfis de integracao (rules.yml): so valem para service account. */
+        const val PREFIXO_INTEGRACAO = "integracao_"
         /** Nome do perfil no rules.yml; fixo para a protecao nao se desencontrar do perfil. */
         const val ROLE_INTEGRACAO_CONTAS_PAGAR = "integracao_contas_pagar"
     }
