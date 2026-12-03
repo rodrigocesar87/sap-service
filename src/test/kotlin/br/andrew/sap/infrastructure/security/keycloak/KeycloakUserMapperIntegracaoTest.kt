@@ -82,6 +82,15 @@ class KeycloakUserMapperIntegracaoTest {
         assertThrows<KeycloakUserProvisioningException> {
             mapper.toUser(claims(sa("intercompany-integracao") + ("client_id" to "outro-client"), "integracao_mutuo", sapCode = false))
         }
+        // sem client_id nem clientId: nao prova que e o token do client.
+        assertThrows<KeycloakUserProvisioningException> {
+            mapper.toUser(claims(mapOf("azp" to "intercompany-integracao", "preferred_username" to "service-account-intercompany-integracao"),
+                "integracao_mutuo", sapCode = false))
+        }
+        // clientId (Keycloak antigo) diferente do azp, mesmo com client_id certo.
+        assertThrows<KeycloakUserProvisioningException> {
+            mapper.toUser(claims(sa("intercompany-integracao") + ("clientId" to "outro-client"), "integracao_mutuo", sapCode = false))
+        }
         // azp forjado sem ser a service account dele.
         assertThrows<KeycloakUserProvisioningException> {
             mapper.toUser(claims(mapOf("azp" to "intercompany-integracao", "preferred_username" to "service-account-outro-client"),

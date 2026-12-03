@@ -126,14 +126,15 @@ class KeycloakUserMapper(
     /**
      * Token de service account (client_credentials) de qualquer client: `preferred_username =
      * service-account-<azp>` (username reservado pelo Keycloak ao usuario da service account) e
-     * `client_id`/`clientId`, quando vier, igual ao azp.
+     * `client_id` e/ou `clientId` (ao menos um; os que vierem) igual ao azp.
      */
     private fun serviceAccount(claims: Claims): Boolean {
         val azp = claims["azp"]?.toString()?.trim()
         if (azp.isNullOrEmpty()) return false
         val username = claims["preferred_username"]?.toString()?.trim() ?: return false
         if (!username.equals(SERVICE_ACCOUNT_PREFIXO + azp, ignoreCase = true)) return false
-        return listOf("client_id", "clientId").all { claim -> claims[claim]?.let { it.toString().trim() == azp } ?: true }
+        val clientIds = listOf("client_id", "clientId").mapNotNull { claims[it]?.toString()?.trim() }
+        return clientIds.isNotEmpty() && clientIds.all { it == azp }
     }
 
     /** Principal da service account: so os perfis de integracao, sem filial nem colaborador. */
